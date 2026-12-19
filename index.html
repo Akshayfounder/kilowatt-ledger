@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kilowatt Ledger — what your appliances actually cost each month</title>
+<style>
+  :root{--bg:#0e1116;--panel:#161c24;--panel2:#1d242e;--line:#2a3441;--ink:#e9eef4;--muted:#8b98a8;--accent:#f0b429;--good:#7ac47a;--bad:#e8667a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{max-width:1060px;margin:0 auto;padding:24px 20px 4px}
+  h1{margin:0;font-size:21px}
+  .sub{color:var(--muted);font-size:13.5px;margin-top:4px}
+  main{max-width:1060px;margin:0 auto;padding:8px 20px 70px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left}
+  th{color:var(--muted);font-weight:500;font-size:12.5px}
+  input{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:6px 8px;font:inherit;width:100%}
+  input.num{max-width:90px}
+  button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);padding:8px 13px;cursor:pointer}
+  button.primary{background:var(--accent);color:#221a00;border-color:transparent;font-weight:600}
+  button.ghost{background:transparent}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:14px}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .stat b{display:block;font-size:19px}
+  .stat span{color:var(--muted);font-size:11.5px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .slabs{font-size:13px}
+  .slabs input{max-width:90px}
+  .muted{color:var(--muted)}
+  .err{color:var(--bad)}
+  .del{color:var(--bad);background:transparent;border:0;cursor:pointer;font-size:15px}
+  canvas{width:100%;height:260px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;margin-top:10px}
+  .hint{font-size:12.5px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Kilowatt Ledger</h1>
+  <div class="sub">Put in what you run and for how long. Get the units, the rupees, and which appliance is eating the bill. Nothing leaves this page.</div>
+</header>
+<main>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between">
+      <strong>Appliances</strong>
+      <div class="row">
+        <button class="ghost" id="add">Add appliance</button>
+        <button class="ghost" id="example">Reset to example</button>
+        <button class="primary" id="calc">Calculate</button>
+      </div>
+    </div>
+    <table id="tbl">
+      <thead><tr><th>Appliance</th><th>Watts</th><th>Hours/day</th><th>Days/month</th><th>Units</th><th>Cost</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <strong>Tariff</strong>
+    <div class="grid2" style="margin-top:8px">
+      <div>
+        <label class="hint">Slab rates, rupees per unit (kWh). Each slab applies only to the units that fall inside it.</label>
+        <table class="slabs" id="slabTbl">
+          <thead><tr><th>Up to (units)</th><th>Rate</th></tr></thead>
+          <tbody>
+            <tr><td>100</td><td><input class="num" id="s1" value="4.00"></td></tr>
+            <tr><td>300</td><td><input class="num" id="s2" value="6.50"></td></tr>
+            <tr><td>500</td><td><input class="num" id="s3" value="8.00"></td></tr>
+            <tr><td>beyond</td><td><input class="num" id="s4" value="9.50"></td></tr>
+          </tbody>
+        </table>
+        <label class="hint" style="display:block;margin-top:8px">Fixed charge per month</label>
+        <input class="num" id="fixed" value="120">
+      </div>
+      <div>
+        <div class="stats" style="grid-template-columns:1fr 1fr">
+          <div class="stat"><b id="units">0</b><span>units a month</span></div>
+          <div class="stat"><b id="bill">0</b><span>rupees a month</span></div>
+          <div class="stat"><b id="year">0</b><span>rupees a year</span></div>
+          <div class="stat"><b id="top">-</b><span>biggest load</span></div>
+        </div>
+        <canvas id="chart" width="520" height="260"></canvas>
+        <div class="hint" id="note"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+  var rows = [];
+
+  var EXAMPLE = [
+    { name: "Ceiling fan", watts: 75, hours: 8, days: 30 },
+    { name: "LED lights (5)", watts: 45, hours: 6, days: 30 },
+    { name: "Refrigerator", watts: 180, hours: 8, days: 30 },
+    { name: "Air conditioner", watts: 1200, hours: 3, days: 20 },
+    { name: "Laptop", watts: 65, hours: 5, days: 26 },
+    { name: "Water heater", watts: 2000, hours: 0.5, days: 30 }
+  ];
+
+  function addRow(r){
+    rows.push(r);
+    var tr = document.createElement("tr");
+    tr.innerHTML =
+      '<td><input class="name" value="' + esc(r.name) + '"></td>' +
+      '<td><input class="num w" type="number" min="0" step="1" value="' + r.watts + '"></td>' +
+      '<td><input class="num h" type="number" min="0" step="0.25" value="' + r.hours + '"></td>' +
+      '<td><input class="num d" type="number" min="0" max="31" step="1" value="' + r.days + '"></td>' +
+      '<td class="u">-</td><td class="c">-</td>' +
+      '<td><button class="del" title="Remove">x</button></td>';
+    tr.querySelector(".del").addEventListener("click", function(){ tr.remove(); rows = null; calc(); });
+    ["name","w","h","d"].forEach(function(cls){
+      tr.querySelector("." + cls).addEventListener("input", calc);
+    });
+    $("tbl").querySelector("tbody").appendChild(tr);
+  }
+
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"})[c]; }); }
+
+  function readRows(){
+    return [].slice.call($("tbl").querySelector("tbody").rows).map(function(tr){
+      return {
+        tr: tr,
+        name: tr.querySelector(".name").value.trim() || "Unnamed",
+        watts: num(tr.querySelector(".w").value),
+        hours: num(tr.querySelector(".h").value),
+        days: num(tr.querySelector(".d").value)
+      };
+    });
+  }
+  function num(v){ var n = parseFloat(v); return isNaN(n) || n < 0 ? 0 : n; }
+
+  function unitsOf(r){ return (r.watts * r.hours * r.days) / 1000; }
+
+  function slabCost(units, rates){
+    var bounds = [100, 300, 500, Infinity];
+    var cost = 0, prev = 0;
+    for(var i = 0; i < 4; i++){
+      var span = Math.min(units, bounds[i]) - prev;
+      if(span > 0) cost += span * rates[i];
+      prev = bounds[i];
+      if(units <= bounds[i]) break;
+    }
+    return cost;
+  }
+
+  function calc(){
+    var list = readRows();
+    var rates = [num($("s1").value), num($("s2").value), num($("s3").value), num($("s4").value)];
+    var fixed = num($("fixed").value);
+    var totalUnits = 0;
+    list.forEach(function(r){ r.units = unitsOf(r); totalUnits += r.units; });
+
+    var variable = slabCost(totalUnits, rates);
+    var avgRate = totalUnits > 0 ? variable / totalUnits : 0;
+
+    list.forEach(function(r){
+      r.cost = r.units * avgRate;
+      var uCell = r.tr.querySelector(".u"), cCell = r.tr.querySelector(".c");
+      uCell.textContent = r.units.toFixed(1);
+      cCell.textContent = "Rs " + Math.round(r.cost);
+    });
+
+    var bill = variable + fixed;
+    $("units").textContent = totalUnits.toFixed(0);
+    $("bill").textContent = "Rs " + Math.round(bill);
+    $("year").textContent = "Rs " + Math.round(bill * 12);
+
+    var top = list.slice().sort(function(a,b){ return b.units - a.units; })[0];
+    $("top").textContent = top && top.units > 0 ? top.name : "-";
+
+    $("note").textContent = totalUnits > 0
+      ? "Average rate " + avgRate.toFixed(2) + " per unit across your slabs. The appliance costs above use that average, so they add up to the variable part of the bill."
+      : "Nothing running yet. Put in watts and hours.";
+
+    draw(list);
+  }
+
+  function draw(list){
+    var c = $("chart"), ctx = c.getContext("2d");
+    var w = c.width, h = c.height;
+    ctx.clearRect(0, 0, w, h);
+    var data = list.filter(function(r){ return r.units > 0; }).sort(function(a,b){ return b.units - a.units; }).slice(0, 6);
+    if(!data.length){ return; }
+    var max = data[0].units;
+    var padL = 10, padR = 10, top = 16, barH = 26, gap = 10;
+    data.forEach(function(r, i){
+      var y = top + i * (barH + gap);
+      var barW = (w - 280) * (r.units / max);
+      ctx.fillStyle = "#f0b429";
+      ctx.fillRect(160, y, Math.max(2, barW), barH);
+      ctx.fillStyle = "#e9eef4";
+      ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
+      ctx.textAlign = "right";
+      ctx.fillText(r.name.slice(0, 22), 150, y + 17);
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#8b98a8";
+      ctx.fillText(r.units.toFixed(1) + " u", 160 + Math.max(2, barW) + 8, y + 17);
+    });
+  }
+
+  function reset(){
+    $("tbl").querySelector("tbody").innerHTML = "";
+    rows = [];
+    EXAMPLE.forEach(addRow);
+    $("s1").value = "4.00"; $("s2").value = "6.50"; $("s3").value = "8.00"; $("s4").value = "9.50";
+    $("fixed").value = "120";
+    calc();
+  }
+
+  $("add").onclick = function(){ addRow({ name: "New appliance", watts: 100, hours: 1, days: 30 }); calc(); };
+  $("calc").onclick = calc;
+  $("example").onclick = reset;
+  ["s1","s2","s3","s4","fixed"].forEach(function(id){ $(id).addEventListener("input", calc); });
+
+  reset();
+  var demo = new URLSearchParams(location.search).get("demo");
+  if(demo){ /* rendered on load for capture */ }
+})();
+</script>
+</body>
+</html>
